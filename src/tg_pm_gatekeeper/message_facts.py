@@ -33,6 +33,50 @@ def _urls_from_text_and_entities(text: str, entities) -> set[str]:
     return urls
 
 
+# Rich quotes (`MessageReplyHeader.quote_rich`, Telegram layer 233) nest RichText
+# nodes. Walk them iteratively so deep nesting can neither exhaust the stack nor
+# hide text: every node Telethon managed to decode is screened.
+_RICH_TEXT_CHILDREN = ("text", "texts", "old_text")
+_RICH_TEXT_LEAVES = ("source", "alt")
+
+
+def _collect_rich_text(root) -> tuple[list[str], set[str]]:
+    chunks: list[str] = []
+    urls: set[str] = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        if isinstance(node, str):
+            chunks.append(node)
+            continue
+        if isinstance(node, (list, tuple)):
+            stack.extend(reversed(node))
+            continue
+        for attribute in _RICH_TEXT_LEAVES:
+            value = getattr(node, attribute, None)
+            if isinstance(value, str):
+                chunks.append(value)
+        url = getattr(node, "url", None)
+        if isinstance(url, str) and url:
+            urls.add(url)
+        button_url = getattr(getattr(node, "type", None), "url", None)
+        if isinstance(button_url, str) and button_url:
+            urls.add(button_url)
+        stack.extend(
+            reversed([getattr(node, attribute, None) for attribute in _RICH_TEXT_CHILDREN])
+        )
+    return chunks, urls
+
+
+def _rich_text_and_urls(rich) -> tuple[str, set[str]]:
+    chunks, urls = _collect_rich_text(rich)
+    text = "".join(chunks)
+    urls.update(URL_RE.findall(text))
+    return text, urls
+
+
 def facts_from_message(message: types.Message) -> MessageFacts:
     text = message.message or ""
     urls = _urls_from_text_and_entities(text, getattr(message, "entities", None))
@@ -40,6 +84,12 @@ def facts_from_message(message: types.Message) -> MessageFacts:
     quote_text = getattr(reply_header, "quote_text", None) or ""
     quote_entities = getattr(reply_header, "quote_entities", None) or ()
     quote_urls = _urls_from_text_and_entities(quote_text, quote_entities)
+    rich_quote_text, rich_quote_urls = _rich_text_and_urls(
+        getattr(reply_header, "quote_rich", None)
+    )
+    if rich_quote_text and rich_quote_text != quote_text:
+        quote_text = "\n".join(part for part in (quote_text, rich_quote_text) if part)
+    quote_urls.update(rich_quote_urls)
 
     has_link_button = False
     link_button_count = 0
