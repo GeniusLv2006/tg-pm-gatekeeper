@@ -284,7 +284,7 @@ class TelegramAdapterTests(unittest.TestCase):
                                 webpage_id=0,
                             )
                         ),
-                        types.TextPlain(text=" t.me/+plain "),
+                        types.TextPlain(text=" https://t.me/+plain "),
                         types.TextButton(
                             text=types.TextPlain(text="open"),
                             type=types.InlineButtonTypeUrl(
@@ -296,10 +296,14 @@ class TelegramAdapterTests(unittest.TestCase):
             ],
         )
         facts = facts_from_message(self.message(message="核心在此", reply_to=reply_to))
-        self.assertEqual(facts.quote_text, "TRX 服务 click t.me/+plain open")
+        self.assertEqual(facts.quote_text, "TRX 服务 click https://t.me/+plain open")
         self.assertEqual(
             set(facts.quote_urls),
-            {"https://bad.invalid", "https://button.invalid", "t.me/+plain"},
+            {
+                "https://bad.invalid",
+                "https://button.invalid",
+                "https://t.me/+plain",
+            },
         )
         self.assertIn("bad.invalid", facts.quote_domains)
         self.assertIn("button.invalid", facts.quote_domains)
