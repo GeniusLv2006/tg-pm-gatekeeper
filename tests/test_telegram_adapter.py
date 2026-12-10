@@ -269,6 +269,74 @@ class TelegramAdapterTests(unittest.TestCase):
         self.assertIn("https://bad.invalid", facts.quote_urls)
         self.assertIn("bad.invalid", facts.quote_domains)
 
+    def test_rich_quote_text_and_links_are_extracted(self) -> None:
+        reply_to = SimpleNamespace(
+            quote_text=None,
+            quote_entities=None,
+            quote_rich=[
+                types.TextConcat(
+                    texts=[
+                        types.TextPlain(text="TRX 服务 "),
+                        types.TextBold(
+                            text=types.TextUrl(
+                                text=types.TextPlain(text="click"),
+                                url="https://bad.invalid",
+                                webpage_id=0,
+                            )
+                        ),
+                        types.TextPlain(text=" https://t.me/+plain "),
+                        types.TextButton(
+                            text=types.TextPlain(text="open"),
+                            type=types.InlineButtonTypeUrl(
+                                url="https://button.invalid"
+                            ),
+                        ),
+                    ]
+                )
+            ],
+        )
+        facts = facts_from_message(self.message(message="核心在此", reply_to=reply_to))
+        self.assertEqual(facts.quote_text, "TRX 服务 click https://t.me/+plain open")
+        self.assertEqual(
+            set(facts.quote_urls),
+            {
+                "https://bad.invalid",
+                "https://button.invalid",
+                "https://t.me/+plain",
+            },
+        )
+        self.assertIn("bad.invalid", facts.quote_domains)
+        self.assertIn("button.invalid", facts.quote_domains)
+        self.assertEqual(facts.urls, ())
+
+    def test_rich_quote_is_added_to_plain_quote(self) -> None:
+        reply_to = SimpleNamespace(
+            quote_text="plain part",
+            quote_entities=None,
+            quote_rich=[types.TextPlain(text="rich part https://rich.invalid")],
+        )
+        facts = facts_from_message(self.message(reply_to=reply_to))
+        self.assertEqual(facts.quote_text, "plain part\nrich part https://rich.invalid")
+        self.assertIn("rich.invalid", facts.quote_domains)
+
+    def test_identical_rich_quote_is_not_duplicated(self) -> None:
+        reply_to = SimpleNamespace(
+            quote_text="same text",
+            quote_entities=None,
+            quote_rich=[types.TextPlain(text="same text")],
+        )
+        facts = facts_from_message(self.message(reply_to=reply_to))
+        self.assertEqual(facts.quote_text, "same text")
+
+    def test_deeply_nested_rich_quote_is_screened_without_recursion(self) -> None:
+        node = types.TextPlain(text="deep https://deep.invalid")
+        for _ in range(5000):
+            node = types.TextBold(text=node)
+        reply_to = SimpleNamespace(quote_text=None, quote_entities=None, quote_rich=[node])
+        facts = facts_from_message(self.message(reply_to=reply_to))
+        self.assertEqual(facts.quote_text, "deep https://deep.invalid")
+        self.assertIn("deep.invalid", facts.quote_domains)
+
     def test_unicode_denylist_domain_is_normalized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "denylist.txt"
